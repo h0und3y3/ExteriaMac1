@@ -45,7 +45,7 @@ jobs:
       - name: Build dependencies (OpenSSL, FFmpeg, Qt 5.6.2, ...)
         if: steps.deps-cache.outputs.cache-hit != 'true'
         run: |
-          ci/build-deps.sh
+          bash ci/build-deps.sh
           LIBS="$(cd "$GITHUB_WORKSPACE/.." && pwd)/Libraries"
           sudo tar czf ~/deps.tar.gz /usr/local/lib /usr/local/include /usr/local/tdesktop /usr/local/libcxx "$LIBS"
 
