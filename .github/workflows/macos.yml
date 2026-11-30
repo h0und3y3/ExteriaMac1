@@ -1,0 +1,86 @@
+name: macOS build (OS X 10.8/10.9 target)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master, main ]
+    paths-ignore: [ '**.md' ]
+
+jobs:
+  build:
+    # Intel runner: the target (OS X 10.9) is x86_64-only.
+    runs-on: macos-15-intel
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check API credentials
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+        run: |
+          if [ -z "$API_ID" ] || [ -z "$API_HASH" ]; then
+            echo "::error::Add repository secrets API_ID and API_HASH (https://my.telegram.org -> API development tools)"
+            exit 1
+          fi
+
+      - name: Build tools
+        run: |
+          brew install automake cmake libtool ninja pkg-config || true
+          sudo ln -sf "$(command -v python3)" /usr/local/bin/python || true
+
+      - name: Restore dependencies cache
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/deps.tar.gz
+          key: deps-${{ runner.os }}-${{ hashFiles('ci/build-deps.sh', 'Telegram/Patches/qtbase_5_6_2.diff') }}
+
+      - name: Unpack cached dependencies
+        if: steps.deps-cache.outputs.cache-hit == 'true'
+        run: |
+          sudo tar xzf ~/deps.tar.gz -C /
+          sudo chown -R "$(id -u)" /usr/local/lib /usr/local/include /usr/local/tdesktop /usr/local/libcxx "$GITHUB_WORKSPACE/../Libraries"
+
+      - name: Build dependencies (OpenSSL, FFmpeg, Qt 5.6.2, ...)
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          ci/build-deps.sh
+          LIBS="$(cd "$GITHUB_WORKSPACE/.." && pwd)/Libraries"
+          sudo tar czf ~/deps.tar.gz /usr/local/lib /usr/local/include /usr/local/tdesktop /usr/local/libcxx "$LIBS"
+
+      - name: Generate Xcode project
+        env:
+          TDESKTOP_BUILD_DEFINES: TDESKTOP_DISABLE_AUTOUPDATE,TDESKTOP_DISABLE_CRASH_REPORTS
+        run: |
+          cd Telegram
+          gyp/refresh.sh --api-id "${{ secrets.API_ID }}" --api-hash "${{ secrets.API_HASH }}"
+
+      - name: Build Telegram.app
+        run: |
+          cd Telegram
+          xcodebuild -project Telegram.xcodeproj -scheme Telegram -configuration Release \
+            MACOSX_DEPLOYMENT_TARGET=10.8 ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            -jobs "$(sysctl -n hw.ncpu)" build 2>&1 | tee ../build.log | tail -n 100
+          test -d ../out/Release/Telegram.app
+
+      - name: Ad-hoc sign and package
+        run: |
+          cd out/Release
+          codesign --force --deep --sign - Telegram.app
+          echo "== Mavericks sanity checks =="
+          otool -L Telegram.app/Contents/MacOS/Telegram
+          otool -l Telegram.app/Contents/MacOS/Telegram | grep -A3 -E "LC_VERSION_MIN_MACOSX|LC_BUILD_VERSION" | head
+          # must target <= 10.9 and must not use the 10.14+ load command
+          otool -l Telegram.app/Contents/MacOS/Telegram | grep -q LC_BUILD_VERSION && { echo "::error::LC_BUILD_VERSION present: dyld on 10.9 will refuse this binary"; exit 1; } || true
+          vtool -show-build Telegram.app/Contents/MacOS/Telegram | head -5 || otool -l Telegram.app/Contents/MacOS/Telegram | grep -A3 LC_VERSION_MIN
+          ditto -c -k --keepParent Telegram.app ../../Telegram-1.8.15-osx10.8.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Telegram-macOS
+          path: |
+            Telegram-1.8.15-osx10.8.zip
+            build.log
