@@ -16,7 +16,7 @@ name: Build macOS app
 
 on:
   push:
-    branches: [ main ]
+    branches: [ master, main ]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -30,7 +30,7 @@ jobs:
     # macos-13 is an Intel runner with a long-lived Xcode/SDK still able to target
     # old deployment versions; macos-14 (Apple Silicon) works too but double-check
     # -mmacosx-version-min=10.9 is still accepted by the toolchain it ships.
-    runs-on: macos-14-xlarge
+    runs-on: macos-14
 
     steps:
       - name: Check out the project
