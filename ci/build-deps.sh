@@ -62,7 +62,7 @@ fi
 
 # ---- libiconv ----
 if [ ! -f /usr/local/lib/libiconv.a ]; then
-  curl -fsSL https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.17.tar.gz | tar xz
+  curl -fsSL --retry 5 --retry-delay 5 https://ftpmirror.gnu.org/libiconv/libiconv-1.17.tar.gz | tar xz
   (cd libiconv-1.17 && ./configure --enable-static --disable-shared && make $MAKE_THREADS_CNT && make install)
 fi
 
