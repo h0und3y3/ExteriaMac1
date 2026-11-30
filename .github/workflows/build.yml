@@ -30,7 +30,7 @@ jobs:
     # macos-13 is an Intel runner with a long-lived Xcode/SDK still able to target
     # old deployment versions; macos-14 (Apple Silicon) works too but double-check
     # -mmacosx-version-min=10.9 is still accepted by the toolchain it ships.
-    runs-on: macos-14
+    runs-on: macos-15
 
     steps:
       - name: Check out the project
