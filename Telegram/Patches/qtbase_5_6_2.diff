@@ -1713,3 +1713,14 @@ diff --git a/src/corelib/global/qtypetraits.h b/src/corelib/global/qtypetraits.h
 @@ -478,1 +478,1 @@
 -    : integral_constant<bool, (T(0) < T(-1))> {};
 +    : integral_constant<bool, std::is_unsigned<T>::value> {};
+
+diff --git a/src/corelib/tools/qsimd_p.h b/src/corelib/tools/qsimd_p.h
+--- a/src/corelib/tools/qsimd_p.h
++++ b/src/corelib/tools/qsimd_p.h
+@@ -459,2 +459,3 @@
++#ifndef _bit_scan_reverse
+ static inline __attribute__((always_inline))
+ unsigned _bit_scan_reverse(unsigned val)
+@@ -470,1 +471,2 @@
+ }
++#endif
