@@ -1710,12 +1710,6 @@ index deca002bf5..8a2023f503 100644
 diff --git a/src/corelib/global/qtypetraits.h b/src/corelib/global/qtypetraits.h
 --- a/src/corelib/global/qtypetraits.h
 +++ b/src/corelib/global/qtypetraits.h
-@@ -475,7 +475,7 @@ struct is_signed<T, false>
- 
- template <typename T, bool = QtPrivate::is_enum<T>::value>
- struct is_signed
+@@ -478,1 +478,1 @@
 -    : integral_constant<bool, (T(0) < T(-1))> {};
 +    : integral_constant<bool, (typename std::underlying_type<T>::type(0) < typename std::underlying_type<T>::type(-1))> {};
- 
- template <typename T>
- struct is_signed<T, false>
