@@ -46,7 +46,10 @@ static inline BOOL ExteriaIsPad(void) { return YES; } /* the Mac window is alway
 /* ---- exteria_chat_settings.h subset actually used by exteria_session_chat.m ---- */
 typedef enum {
     ExteriaChatFlagGhostNoRead = 0,
-    ExteriaChatFlagNoLinkPreview
+    ExteriaChatFlagNoLinkPreview,
+    ExteriaChatFlagFilterZalgo,
+    ExteriaChatFlagHidePhone,
+    ExteriaChatFlagShowIds
 } ExteriaChatFlag;
 static inline BOOL ExteriaChatFlagGet(ExteriaChatFlag flag) { (void)flag; return NO; }
 
