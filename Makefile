@@ -58,7 +58,7 @@ CRYPTO_CFLAGS ?=
 CRYPTO_LIBS   ?= -lcrypto
 
 FRAMEWORKS := -framework Foundation -framework AppKit -framework Security -framework ImageIO -framework CoreGraphics
-LIBS       := -lsqlite3 -lobjc $(CRYPTO_LIBS)
+LIBS       := -lsqlite3 -lobjc -lz $(CRYPTO_LIBS)
 
 .PHONY: all app credentials-check clean run
 
