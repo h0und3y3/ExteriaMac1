@@ -14,6 +14,15 @@ static NSString *ExteriaDurationText(int32_t seconds) {
     return [NSString stringWithFormat:@"%d:%02d", (int)(seconds / 60), (int)(seconds % 60)];
 }
 
+/* Format a Telegram Stars amount using the current user's number locale. */
+static NSString *ExteriaStarsText(int32_t amount) {
+    NSNumberFormatter *formatter = [[NSNumberFormatter alloc] init];
+    [formatter setNumberStyle:NSNumberFormatterDecimalStyle];
+    NSString *formatted = [formatter stringFromNumber:[NSNumber numberWithInt:(int)amount]];
+    [formatter release];
+    return formatted ? formatted : [NSString stringWithFormat:@"%d", (int)amount];
+}
+
 /* the six lines of exteraGram for a chat added to a community or taken out of it, in the words of a group, a channel or a bot */
 static NSString *ExteriaCommunityLine(NSString *actor, NSString *community, int32_t value) {
     NSString *noun = (value & ExteriaCommunityBot) ? @"bot" : ((value & ExteriaCommunityChannel) ? @"channel" : @"group");
