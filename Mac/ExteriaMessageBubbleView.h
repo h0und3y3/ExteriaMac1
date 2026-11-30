@@ -19,6 +19,7 @@
 @property (nonatomic, weak) id<ExteriaMessageBubbleDelegate> delegate;
 
 - (id)initWithMessage:(ExteriaMessage *)message outgoing:(BOOL)outgoing width:(CGFloat)width session:(ExteriaSession *)session;
+- (void)stopFileSpinner;
 + (CGFloat)heightForMessage:(ExteriaMessage *)message width:(CGFloat)width;
 
 @end
