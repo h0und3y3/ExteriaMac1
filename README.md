@@ -122,6 +122,19 @@ one with a plain `main.m`), delete its template files, then:
 - `Exteria` menu → *Local Proxy…* to route the connection through a local SOCKS5 proxy;
   → *Log Out* to sign out (asks for confirmation first).
 
+## Building with GitHub Actions
+
+`.github/workflows/build.yml` builds `Exteria.app` on a hosted macOS runner and
+uploads it as a workflow artifact — handy for getting a built app without a local Mac,
+or for catching compile errors on every push. It does **not** run the app on
+Mavericks (the runner is a modern macOS); build on 10.9 itself if you need to verify
+that.
+
+Before it will pass: in the repo's **Settings → Secrets and variables → Actions**,
+add two repository secrets, `EXTERIA_API_ID` and `EXTERIA_API_HASH`, with the values
+from <https://my.telegram.org/apps>. Then push, or run the workflow manually from the
+**Actions** tab — the built `.app` (zipped) appears under that run's **Artifacts**.
+
 ## Project layout
 
 ```

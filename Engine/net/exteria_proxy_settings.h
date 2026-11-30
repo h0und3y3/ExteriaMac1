@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "exteria_proxy.h"
 #import "exteria_shiro.h"
+#include "exteria_mt_socket.h"
 #include "exteria_mt_client.h"
 
 extern NSString *const ExteriaProxyDidChangeNotification;

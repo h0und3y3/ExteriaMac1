@@ -1,0 +1,70 @@
+# Builds build/Exteria.app with the project's own Makefile and uploads it as a
+# workflow artifact. Runs on a GitHub-hosted macOS runner, which is a modern macOS,
+# not Mavericks itself - this verifies the engine and UI layer compile cleanly and
+# gives you a downloadable .app, it does not test the app running on 10.9. Build on
+# Mavericks itself (see the README) to get something you've actually run there.
+#
+# One-time setup before this will pass:
+#   1. Get an api_id/api_hash at https://my.telegram.org/apps
+#   2. In this repo: Settings → Secrets and variables → Actions → New repository
+#      secret, add EXTERIA_API_ID and EXTERIA_API_HASH.
+# Without those two secrets the "Generate credentials header" step fails on purpose
+# (the engine refuses to build without real Telegram credentials - see
+# scripts/gen_credentials.sh).
+
+name: Build macOS app
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deployment_target:
+        description: "MACOSX_DEPLOYMENT_TARGET to build for"
+        required: false
+        default: "10.9"
+
+jobs:
+  build:
+    # macos-13 is an Intel runner with a long-lived Xcode/SDK still able to target
+    # old deployment versions; macos-14 (Apple Silicon) works too but double-check
+    # -mmacosx-version-min=10.9 is still accepted by the toolchain it ships.
+    runs-on: macos-13
+
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v4
+
+      - name: Install OpenSSL (the SDK on this runner no longer ships its headers)
+        run: brew install openssl@1.1
+
+      - name: Generate the credentials header
+        env:
+          EXTERIA_API_ID: ${{ secrets.EXTERIA_API_ID }}
+          EXTERIA_API_HASH: ${{ secrets.EXTERIA_API_HASH }}
+        run: |
+          if [ -z "$EXTERIA_API_ID" ] || [ -z "$EXTERIA_API_HASH" ]; then
+            echo "::error::Add the EXTERIA_API_ID and EXTERIA_API_HASH repository secrets first (get them at https://my.telegram.org/apps)."
+            exit 1
+          fi
+          bash scripts/gen_credentials.sh build/exteria_credentials.h
+
+      - name: Build Exteria.app
+        run: |
+          make app \
+            MACOSX_DEPLOYMENT_TARGET="${{ github.event.inputs.deployment_target || '10.9' }}" \
+            CRYPTO_CFLAGS="-I$(brew --prefix openssl@1.1)/include" \
+            CRYPTO_LIBS="-L$(brew --prefix openssl@1.1)/lib -lcrypto"
+
+      - name: Zip the app bundle
+        run: |
+          cd build
+          ditto -c -k --sequesterRsrc --keepParent Exteria.app Exteria-macOS.zip
+
+      - name: Upload the built app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Exteria-macOS
+          path: build/Exteria-macOS.zip
+          if-no-files-found: error

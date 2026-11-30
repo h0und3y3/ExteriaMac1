@@ -1,7 +1,6 @@
 #import "exteria_media_cache.h"
 
 #import "exteria_image_decoder.h"
-#import "exteria_lottie.h"
 #import "exteria_dialog.h"
 #import "exteria_message.h"
 #import "exteria_remote_file.h"
@@ -316,8 +315,9 @@ static BOOL ExteriaReferenceExpired(NSString *errorName) {
     [self fetchDataForFile:file completion:^(NSData *data) {
         void (^deliver)(NSImage *) = ^(NSImage *image) {
             if (image) {
-                CGImageRef bitmap = image.CGImage;
-                [_memory setObject:image forKey:imageKey cost:CGImageGetBytesPerRow(bitmap) * CGImageGetHeight(bitmap)];
+                CGImageRef bitmap = ExteriaCGImageFromNSImage(image);
+                NSUInteger cost = bitmap ? (NSUInteger)CGImageGetBytesPerRow(bitmap) * CGImageGetHeight(bitmap) : 0;
+                [_memory setObject:image forKey:imageKey cost:cost];
             }
             NSArray *done = [[_imageWaiters objectForKey:imageKey] retain];
             [_imageWaiters removeObjectForKey:imageKey];
@@ -332,17 +332,9 @@ static BOOL ExteriaReferenceExpired(NSString *errorName) {
         }
         dispatch_async(ExteriaMediaDecodeQueue(), ^{
             NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-            if (ExteriaFileFormatOfData(data) == ExteriaFileFormatGzip) {
-                ExteriaLottie *animation = [ExteriaLottie animationWithPackedData:data key:file.key];
-                if (animation) {
-                    [animation renderStillAtSide:(NSUInteger)MAX(8, MIN(512, maxSide)) completion:^(CGImageRef frame) {
-                        deliverCopy(frame ? [NSImage imageWithCGImage:frame] : nil);
-                        [animation invalidate]; [deliverCopy release];
-                    }];
-                    [pool drain]; return;
-                }
-            }
-            /* the gate is held only for the decode itself: the animation above renders on its own queue and takes no turn */
+            /* Animated Lottie stickers are intentionally not implemented by the
+               macOS v1 stub. ImageIO handles ordinary still images below. */
+            /* the gate is held only while decoding the still image itself */
             dispatch_semaphore_wait(ExteriaMediaDecodeGate(), DISPATCH_TIME_FOREVER);
             NSImage *image = ExteriaDecodeImage(data, maxSide);
             dispatch_semaphore_signal(ExteriaMediaDecodeGate());
@@ -410,8 +402,9 @@ static exteria_status ExteriaCoverOfHead(NSData *head, NSData **picture, size_t 
     NSString *path = [_directory stringByAppendingPathComponent:coverKey];
     void (^deliver)(NSImage *, BOOL) = ^(NSImage *image, BOOL failed) {
         if (image) {
-            CGImageRef bitmap = image.CGImage;
-            [_memory setObject:image forKey:imageKey cost:CGImageGetBytesPerRow(bitmap) * CGImageGetHeight(bitmap)];
+            CGImageRef bitmap = ExteriaCGImageFromNSImage(image);
+            NSUInteger cost = bitmap ? (NSUInteger)CGImageGetBytesPerRow(bitmap) * CGImageGetHeight(bitmap) : 0;
+            [_memory setObject:image forKey:imageKey cost:cost];
         } else if (failed) {
             [_failures setObject:[NSDate date] forKey:coverKey];
         }
@@ -526,7 +519,8 @@ static exteria_status ExteriaCoverOfHead(NSData *head, NSData **picture, size_t 
     }
     [self loadImageForFile:preview maxSide:maxSide completion:^(NSImage *image) {
         /* telegram keeps a thumbnail of ninety pixels or so for many songs, and drawn at the size of the player it was soft while the tag of the file holds the real cover */
-        CGFloat longSide = image.CGImage ? (CGFloat)MAX(CGImageGetWidth(image.CGImage), CGImageGetHeight(image.CGImage)) : 0;
+        CGImageRef bitmap = ExteriaCGImageFromNSImage(image);
+        CGFloat longSide = bitmap ? (CGFloat)MAX(CGImageGetWidth(bitmap), CGImageGetHeight(bitmap)) : 0;
         if (image && (preferThumbnail || !(taggable && longSide < maxSide * 0.75))) {
             done(image);
             [done release];

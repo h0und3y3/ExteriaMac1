@@ -99,7 +99,7 @@
 - (void)completeKey:(NSString *)key image:(NSImage *)image generation:(NSUInteger)generation {
     if (generation != _generation) return;
     if (image) {
-        CGImageRef bitmap = image.CGImage;
+        CGImageRef bitmap = ExteriaCGImageFromNSImage(image);
         NSUInteger cost = bitmap ? (NSUInteger)CGImageGetBytesPerRow(bitmap) * CGImageGetHeight(bitmap) : 0;
         [_memory setObject:image forKey:key cost:cost];
         [_failures removeObjectForKey:key];
