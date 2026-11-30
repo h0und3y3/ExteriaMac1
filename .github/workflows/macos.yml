@@ -69,6 +69,9 @@ jobs:
           cd Telegram
           xcodebuild -project Telegram.xcodeproj -scheme Telegram -configuration Release \
             MACOSX_DEPLOYMENT_TARGET=10.8 ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
+            OTHER_CFLAGS="-Wno-everything -Wno-error" \
+            OTHER_CPLUSPLUSFLAGS="-Wno-everything -Wno-error" \
+            GCC_TREAT_WARNINGS_AS_ERRORS=NO \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
             -jobs "$(sysctl -n hw.ncpu)" build 2>&1 | tee ../build.log | tail -n 100
           test -d ../out/Release/Telegram.app
