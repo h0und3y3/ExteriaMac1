@@ -38,8 +38,8 @@ jobs:
 
       - name: Install OpenSSL (the SDK on this runner no longer ships its headers)
         run: |
-    brew install openssl@3
-    echo "OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          brew install openssl@3
+          echo "OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
 
       - name: Generate the credentials header
         env:
