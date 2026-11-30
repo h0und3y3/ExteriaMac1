@@ -210,6 +210,9 @@
     char *_cAppVersion;
     char *_cLangCode;
 }
+/* C callbacks must go through Objective-C methods: the session's call-engine ivar is private. */
+- (void)handlePhoneCallValue:(const exteria_tl_value *)value;
+- (void)handlePhoneSignalingData:(const uint8_t *)data length:(size_t)len callId:(int64_t)callId;
 @end
 
 NSString *const ExteriaArchiveSummaryDidChangeNotification = @"ExteriaArchiveSummaryDidChange";
@@ -1431,6 +1434,17 @@ static BOOL ExteriaDialogIsPageCursor(ExteriaDialog *item) {
 
 #pragma mark client callbacks
 
+- (void)handlePhoneCallValue:(const exteria_tl_value *)value {
+    /* The macOS v1 call engine is a deliberate no-op stand-in. It accepts the
+       original TL value; there is no separate exteria_phone_call C structure. */
+    [_calls handlePhoneCall:value];
+}
+
+- (void)handlePhoneSignalingData:(const uint8_t *)data length:(size_t)len callId:(int64_t)callId {
+    (void)len; /* the stand-in currently discards signaling data */
+    [_calls handleSignalingData:data callId:callId];
+}
+
 static exteria_status ExteriaSend(void *ctx, int32_t dc, const uint8_t *data, size_t len) {
     ExteriaSession *session = ctx;
     (void)dc;
@@ -1464,20 +1478,11 @@ static void ExteriaClientChanged(void *ctx) {
 }
 
 static void ExteriaClientPhoneCall(void *ctx, const exteria_tl_value *value) {
-    ExteriaSession *session = (ExteriaSession *)ctx;
-    exteria_phone_call call;
-    exteria_status status = exteria_phone_call_parse(value, &call);
-    if (status != EXTERIA_OK) {
-        NSLog(@"exteria: a phone call update was rejected: %s", exteria_status_name(status));
-        return;
-    }
-    [session->_calls handlePhoneCall:&call];
+    [(ExteriaSession *)ctx handlePhoneCallValue:value];
 }
 
 static void ExteriaClientPhoneSignaling(void *ctx, int64_t callId, const uint8_t *data, size_t len) {
-    ExteriaSession *session = (ExteriaSession *)ctx;
-    NSData *bytes = [NSData dataWithBytes:data length:len];
-    [session->_calls handleSignalingData:bytes callId:callId];
+    [(ExteriaSession *)ctx handlePhoneSignalingData:data length:len callId:callId];
 }
 
 static void ExteriaClientGroupCall(void *ctx, const exteria_tl_value *update, const exteria_tl_value *container) {
