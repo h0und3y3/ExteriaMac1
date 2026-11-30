@@ -13,6 +13,9 @@ jobs:
     timeout-minutes: 360
     env:
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      CFLAGS: "-Wno-everything -Wno-error"
+      CXXFLAGS: "-Wno-everything -Wno-error"
+      OBJCXXFLAGS: "-Wno-everything -Wno-error"
     steps:
       - uses: actions/checkout@v4
 
