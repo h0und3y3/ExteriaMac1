@@ -1712,4 +1712,4 @@ diff --git a/src/corelib/global/qtypetraits.h b/src/corelib/global/qtypetraits.h
 +++ b/src/corelib/global/qtypetraits.h
 @@ -478,1 +478,1 @@
 -    : integral_constant<bool, (T(0) < T(-1))> {};
-+    : integral_constant<bool, (typename std::underlying_type<T>::type(0) < typename std::underlying_type<T>::type(-1))> {};
++    : integral_constant<bool, std::is_unsigned<T>::value> {};
