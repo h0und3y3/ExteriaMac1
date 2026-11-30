@@ -173,9 +173,10 @@ static NSMutableDictionary *ExteriaCustomTexts(void) {
     long long document = _row.document_id;
     /* an ordinary reaction is drawn with the still icon the server keeps for it, over its emoji, until the catalog or the picture is in */
     if (_row.kind == EXTERIA_REACTION_EMOJI) {
-        ExteriaReactionArtwork *artwork = [ExteriaReactionArtwork artForEmoji:self.emoji];
-        if (!artwork) return nil;
-        document = artwork.icon.documentId;
+        /* This macOS v1 build has no server reaction artwork implementation;
+           keep ordinary reactions as plain emoji instead of creating a
+           custom-emoji entity from a missing artwork object. */
+        return nil;
     } else if (_row.kind != EXTERIA_REACTION_CUSTOM || ![ExteriaReaction knowsCustomDocument:document]) {
         return nil;
     }
