@@ -46,6 +46,9 @@ jobs:
 
       - name: Build dependencies (OpenSSL, FFmpeg, Qt 5.6.2, ...)
         if: steps.deps-cache.outputs.cache-hit != 'true'
+        env:
+          CXXFLAGS: "-Wno-enum-constexpr-conversion -Wno-deprecated-declarations -Wno-c++11-narrowing"
+          CFLAGS: "-Wno-deprecated-declarations"
         run: |
           bash ci/build-deps.sh
           LIBS="$(cd "$GITHUB_WORKSPACE/.." && pwd)/Libraries"
