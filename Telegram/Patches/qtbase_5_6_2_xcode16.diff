@@ -1,0 +1,58 @@
+diff --git a/mkspecs/macx-clang/qmake.conf b/mkspecs/macx-clang/qmake.conf
+index 936f9fe4..6cd84f68 100644
+--- a/mkspecs/macx-clang/qmake.conf
++++ b/mkspecs/macx-clang/qmake.conf
+@@ -11,6 +11,14 @@ include(../common/gcc-base-mac.conf)
+ include(../common/clang.conf)
+ include(../common/clang-mac.conf)
+ 
+-QMAKE_MACOSX_DEPLOYMENT_TARGET = 10.7
++QMAKE_MACOSX_DEPLOYMENT_TARGET = 10.8
++
++# --- tdesktop: build with a modern Xcode (15/16) and macOS 15 SDK ---
++# NOTE: ./configure parses this file with a primitive shell based reader, so
++# keep it to plain one-line assignments (no conditions, no $$(ENV), no '\').
++QMAKE_CFLAGS += -Wno-deprecated-declarations -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-incompatible-function-pointer-types -Wno-return-type
++QMAKE_CXXFLAGS += -Wno-deprecated-declarations -Wno-c++11-narrowing -Wno-enum-constexpr-conversion -Wno-return-type -Wno-deprecated-copy -Wno-undefined-var-template
++# Same (statically linked) libc++ as the application, see ci/build-deps.sh
++QMAKE_CXXFLAGS += -nostdinc++ -isystem /usr/local/libcxx/include/c++/v1 -D_LIBCPP_DISABLE_AVAILABILITY -D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES
+ 
+ load(qt_config)
+diff --git a/src/corelib/global/qtypetraits.h b/src/corelib/global/qtypetraits.h
+index 488e257e..51c91c04 100644
+--- a/src/corelib/global/qtypetraits.h
++++ b/src/corelib/global/qtypetraits.h
+@@ -473,9 +473,15 @@ struct not_c
+     : integral_constant<bool, !B> {};
+ 
+ // Checks whether a type is unsigned (T must be convertible to unsigned int):
++// (modern Clang rejects T(-1) for enumerations in a constant expression,
++// use the compiler built-in there)
+ template <typename T>
+ struct is_unsigned
++#if defined(__clang__)
++    : integral_constant<bool, __is_unsigned(T)> {};
++#else
+     : integral_constant<bool, (T(0) < T(-1))> {};
++#endif
+ 
+ // Checks whether a type is signed (T must be convertible to int):
+ template <typename T>
+diff --git a/src/corelib/tools/qsimd_p.h b/src/corelib/tools/qsimd_p.h
+index d689654b..eccbb9d5 100644
+--- a/src/corelib/tools/qsimd_p.h
++++ b/src/corelib/tools/qsimd_p.h
+@@ -453,9 +453,12 @@ static __forceinline unsigned long _bit_scan_forward(uint val)
+     return result;
+ }
+ #  elif (defined(Q_CC_CLANG) || (defined(Q_CC_GNU) && Q_CC_GNU < 405)) \
+-    && !defined(Q_CC_INTEL)
++    && !defined(Q_CC_INTEL) \
++    && !defined(_bit_scan_reverse) && !defined(_bit_scan_forward)
+ // Clang is missing the intrinsic for _bit_scan_reverse
+ // GCC only added it in version 4.5
++// (modern Clang defines them as macros in <ia32intrin.h>, then the
++// definitions below would be a syntax error, so they are skipped)
+ static inline __attribute__((always_inline))
+ unsigned _bit_scan_reverse(unsigned val)
+ {
