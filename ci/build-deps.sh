@@ -93,12 +93,23 @@ if [ ! -x "$QT/bin/qmake" ]; then
   curl -fsSL $BASE/qtbase-opensource-src-5.6.2.tar.xz | tar xJ
   curl -fsSL $BASE/qtimageformats-opensource-src-5.6.2.tar.xz | tar xJ
   (cd qtbase-opensource-src-5.6.2 && patch -p1 < "$REPO/Telegram/Patches/qtbase_5_6_2.diff" && \
+    python3 -c '
+p = "src/corelib/tools/qsimd_p.h"
+s = open(p).read()
+s = s.replace("static inline __attribute__((always_inline))\nunsigned _bit_scan_reverse", "#ifndef _bit_scan_reverse\nstatic inline __attribute__((always_inline))\nunsigned _bit_scan_reverse", 1)
+s = s.replace("asm(\"bsf %1, %0\" : \"=r\" (result) : \"r\" (val));\n    return result;\n}", "asm(\"bsf %1, %0\" : \"=r\" (result) : \"r\" (val));\n    return result;\n}\n#endif", 1)
+open(p, "w").write(s)
+' && \
     ./configure -prefix "$QT" -release -opensource -confirm-license -static -opengl desktop \
-      -no-openssl -securetransport -nomake examples -nomake tests -platform macx-clang && \
+      -no-openssl -securetransport -nomake examples -nomake tests -platform macx-clang \
+      QMAKE_CFLAGS+="-Wno-everything -Wno-error" \
+      QMAKE_CXXFLAGS+="-Wno-everything -Wno-error" \
+      QMAKE_OBJECTIVE_CFLAGS+="-Wno-everything -Wno-error" && \
     make $MAKE_THREADS_CNT && make install)
   (cd qtimageformats-opensource-src-5.6.2 && "$QT/bin/qmake" && make $MAKE_THREADS_CNT && make install)
   cd "$LIBS"
 fi
+
 
 # ---- gyp (python3 fork) with tdesktop's xcode generator patch (best effort) ----
 if [ ! -x gyp/gyp ]; then
