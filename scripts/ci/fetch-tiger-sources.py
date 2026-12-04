@@ -4,8 +4,8 @@
 Usage: fetch-tiger-sources.py OUTPUT_DIRECTORY [ppc|i386|x86_64]
 
 ppc and i386 (the default) need the whole Tiger toolchain input set. x86_64
-only rebuilds TDLib against the SDK that ships in the toolchain image, so it
-skips the Tiger SDK, Csu, curl and FFmpeg.
+builds against the 10.5 SDK installed by bootstrap-x86_64-toolchain.sh, so it
+skips the Tiger SDK and Csu.
 """
 import hashlib
 from pathlib import Path
@@ -38,8 +38,9 @@ STATIC_SOURCES = (
      "b2751fccb6cc4c77708113cd78b561059b6fa904b24162fa0be2d60273d27b8e"),
 )
 
-# Inputs for building TDLib for x86_64 (OS X 10.5 and later, including Mavericks).
-X86_64_SOURCES = {"gcc-14-branch-gcc-14.2-darwin-r2", "openssl-1.1.1w", "zlib-1.3.1"}
+# Inputs for the x86_64 dependency stack (OS X 10.5 and later, including Mavericks).
+X86_64_SOURCES = {"gcc-14-branch-gcc-14.2-darwin-r2", "openssl-1.1.1w", "zlib-1.3.1",
+                  "curl-8.13.0", "ffmpeg-8.0"}
 
 
 def read_tdlib_pin():

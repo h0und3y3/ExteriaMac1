@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ppc and i386 rebuild the whole dependency stack (C++ runtime, zlib, OpenSSL,
-# curl, FFmpeg, TDLib) against the Tiger 10.4u SDK. x86_64 only rebuilds TDLib,
-# its C++ runtime and OpenSSL/zlib against the 10.5 SDK from the toolchain
-# image, so the 64-bit slice keeps its OS X 10.5 (Mavericks and later) support
-# while getting the same pinned TDLib as the other slices.
+# Rebuilds the whole dependency stack (C++ runtime, zlib, OpenSSL, curl, FFmpeg,
+# TDLib). ppc and i386 build against the Tiger 10.4u SDK. x86_64 builds against
+# the 10.5 SDK of its toolchain, so the 64-bit slice keeps its OS X 10.5
+# (Mavericks and later) support. The compilers come from the environment file
+# named by TELEGRAM_PPC_TOOLCHAIN_ENV (bootstrap-x86_64-toolchain.sh writes one)
+# or, by default, from the legacy toolchain image.
 arch=${1:?Usage: bootstrap-tiger.sh ppc|i386|x86_64 OUTPUT_DIRECTORY}
 tiger_root=${2:?An output directory is required}
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck source=/dev/null
 . "$repo_root/scripts/ci/tdlib-version.sh"
-full_stack=1
+own_sdk=1
 deployment=10.4
 tiger_defines='-D__DARWIN_UNIX03=0 -D_DARWIN_NO_64_BIT_INODE=1'
 case "$arch" in
@@ -19,7 +20,7 @@ case "$arch" in
   i386) triple=i686-apple-darwin9; openssl_target=darwin-i386-cc; cpu_flags='-msse2 -mfpmath=sse' ;;
   x86_64)
     triple=x86_64-apple-darwin9; openssl_target=darwin64-x86_64-cc; cpu_flags='-mtune=generic'
-    full_stack=0; deployment=10.5; tiger_defines=
+    own_sdk=0; deployment=10.5; tiger_defines=
     ;;
   *) echo "unsupported legacy architecture: $arch" >&2; exit 2 ;;
 esac
@@ -36,18 +37,17 @@ if [ -f "$tiger_root/build-id" ] && [ "$(cat "$tiger_root/build-id")" != "$signa
   exit 1
 fi
 
+# shellcheck source=/dev/null
+. "${TELEGRAM_PPC_TOOLCHAIN_ENV:-/opt/darwin-legacy-cross/bin/darwin-legacy-cross-env}"
+
 write_environment() {
-  local startup_flags=
-  if [ "$full_stack" != 1 ]; then
-    # Only TDLib is rebuilt for x86_64; everything else comes from the toolchain image.
-    printf 'export %s_TDLIB_LIBRARY=%q\n' "$prefix" "$tiger_root/deps/tdlib/lib/libtdjson.dylib" > "$tiger_root/environment.sh"
-    return
-  fi
+  local startup_flags= environment_sdk=$tiger_root/src/MacOSX10.4u.sdk
+  [ "$own_sdk" = 1 ] || environment_sdk=${DARWIN_LEGACY_SDK_ROOT:-}
   if [ "$arch" = ppc ]; then
     startup_flags=" -DCMAKE_EXE_LINKER_FLAGS=-L$tiger_root/deps/startfiles"
   fi
   {
-    printf 'export TELEGRAM_PPC_SDK_ROOT=%q\n' "$tiger_root/src/MacOSX10.4u.sdk"
+    printf 'export TELEGRAM_PPC_SDK_ROOT=%q\n' "$environment_sdk"
     printf 'export %s_FFMPEG_ROOT=%q\n' "$prefix" "$tiger_root/deps/ffmpeg"
     printf 'export %s_CURL_ROOT=%q\n' "$prefix" "$tiger_root/deps/curl"
     printf 'export %s_OPENSSL_ROOT=%q\n' "$prefix" "$tiger_root/deps/openssl"
@@ -79,9 +79,7 @@ report_failure() {
 trap report_failure ERR
 python3 "$repo_root/scripts/ci/fetch-tiger-sources.py" "$tiger_root" "$arch"
 
-# shellcheck source=/dev/null
-. /opt/darwin-legacy-cross/bin/darwin-legacy-cross-env
-if [ "$full_stack" = 1 ]; then
+if [ "$own_sdk" = 1 ]; then
   export DARWIN_LEGACY_SDK_ROOT="$tiger_root/src/MacOSX10.4u.sdk"
   export TELEGRAM_PPC_SDK_ROOT="$DARWIN_LEGACY_SDK_ROOT"
 fi
@@ -167,7 +165,7 @@ if [ ! -f "$tiger_root/deps/openssl/lib/libssl.a" ]; then
     make install_sw
   ) > "$tiger_root/build/openssl.log" 2>&1
 fi
-if [ "$full_stack" = 1 ] && [ ! -f "$tiger_root/deps/curl/lib/libcurl.a" ]; then
+if [ ! -f "$tiger_root/deps/curl/lib/libcurl.a" ]; then
   echo "Building Tiger $arch curl"
   (
     cd "$tiger_root/src/curl-8.13.0"
@@ -180,22 +178,26 @@ if [ "$full_stack" = 1 ] && [ ! -f "$tiger_root/deps/curl/lib/libcurl.a" ]; then
     make install
   ) > "$tiger_root/build/curl.log" 2>&1
 fi
-if [ "$full_stack" = 1 ] && [ ! -f "$tiger_root/deps/ffmpeg/lib/libavcodec.a" ]; then
+if [ ! -f "$tiger_root/deps/ffmpeg/lib/libavcodec.a" ]; then
   echo "Building Tiger $arch FFmpeg"
   (
-    # shellcheck source=/dev/null
-    . "$repo_root/scripts/ci/use-darwin-legacy-cross-env.sh"
     export TELEGRAM_PPC_BUILD_ROOT="$tiger_root/build"
+    export TELEGRAM_PPC_DIST_DIR="$tiger_root/dist"
+    export TELEGRAM_PPC_SDK_ROOT="$sdk_root"
+    export TELEGRAM_PPC_INSTALL_NAME_TOOL="$DARWIN_INSTALL_NAME_TOOL"
+    export TELEGRAM_PPC_OTOOL="$DARWIN_OTOOL"
+    export TELEGRAM_PPC_LIPO="$DARWIN_LIPO"
+    export "TELEGRAM_PPC_${upper}_CC=$CC"
     export TELEGRAM_PPC_FFMPEG_SOURCE="$tiger_root/src/ffmpeg-8.0"
     export TELEGRAM_PPC_FFMPEG_HOST_CC='/usr/bin/gcc -B/usr/bin/'
     export "${prefix}_STATIC_FFMPEG_ROOT=$tiger_root/deps/ffmpeg"
-    export "${prefix}_STATIC_FFMPEG_EXTRA_CFLAGS=-D__DARWIN_UNIX03=0 -D_DARWIN_NO_64_BIT_INODE=1 $cpu_flags"
+    export "${prefix}_STATIC_FFMPEG_EXTRA_CFLAGS=$tiger_defines $cpu_flags"
     bash "$repo_root/scripts/ci/write-build-config.sh" "$tiger_root/build/ffmpeg-config.sh"
     {
       printf 'export TELEGRAM_PPC_FFMPEG_SOURCE=%q\n' "$TELEGRAM_PPC_FFMPEG_SOURCE"
       printf 'export TELEGRAM_PPC_FFMPEG_HOST_CC=%q\n' "$TELEGRAM_PPC_FFMPEG_HOST_CC"
       printf 'export %s_STATIC_FFMPEG_ROOT=%q\n' "$prefix" "$tiger_root/deps/ffmpeg"
-      printf 'export %s_STATIC_FFMPEG_EXTRA_CFLAGS=%q\n' "$prefix" "-D__DARWIN_UNIX03=0 -D_DARWIN_NO_64_BIT_INODE=1 $cpu_flags"
+      printf 'export %s_STATIC_FFMPEG_EXTRA_CFLAGS=%q\n' "$prefix" "$tiger_defines $cpu_flags"
       printf 'export %s_STATIC_FFMPEG_EXTRA_LDFLAGS=%q\n' "$prefix" "$LDFLAGS"
     } >> "$tiger_root/build/ffmpeg-config.sh"
     bash "$repo_root/scripts/build-ffmpeg-static.sh" --config "$tiger_root/build/ffmpeg-config.sh" --arch "$arch"
@@ -222,12 +224,12 @@ fi
 echo "Building Tiger $arch TDLib"
 link_flags="$LDFLAGS -B$tiger_root/deps/runtime/lib/ -static-libstdc++ -static-libgcc"
 # TDLib needs libatomic for 64-bit atomics on the 32-bit slices. The x86_64 slice
-# uses inline atomics, so it works without the library when the image has none.
+# uses inline atomics, so it works without the library.
 atomics_args=(-DATOMICS_FOUND=TRUE)
 atomics_library="$DARWIN_LEGACY_CROSS_DEPS_ROOT/libatomic-$arch/lib/libatomic.a"
 if [ -f "$atomics_library" ]; then
   atomics_args+=("-DATOMICS_LIBRARIES=$atomics_library")
-elif [ "$full_stack" = 1 ]; then
+elif [ "$arch" != x86_64 ]; then
   echo "missing libatomic for $arch: $atomics_library" >&2
   exit 1
 fi

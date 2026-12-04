@@ -168,3 +168,13 @@ Create `TelegramCredentials.h` from the example:
 ## License
 
 Sailplane is released under the Boost Software License 1.0, as is TDLib. See `THIRD_PARTY_NOTICES.md` for dependency notes.
+
+
+## x86_64 build without the private toolchain image
+
+`.github/workflows/build.yml` builds the x86_64 slice (OS X 10.5 - 10.9 Mavericks and later) on a plain
+`ubuntu-24.04` runner: `scripts/ci/bootstrap-x86_64-toolchain.sh` builds osxcross and GCC 14, and
+`scripts/ci/bootstrap-tiger.sh x86_64` builds the dependencies and the pinned TDLib. The first run takes
+about two hours; the toolchain and dependencies are cached afterwards. `ci.yml` and `release.yml` need the
+private `ghcr.io` image and only run manually. Set the `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` secrets
+for a working login.
