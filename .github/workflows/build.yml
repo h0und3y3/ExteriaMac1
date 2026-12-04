@@ -1,0 +1,194 @@
+name: Build x86_64
+
+# Self-contained x86_64 build of Sailplane for OS X 10.5 - 10.9 (Mavericks) and
+# later, with the pinned TDLib 1.8.71 (fixes "TDLib error 406: UPDATE_APP_TO_LOGIN").
+#
+# Nothing private is needed: the workflow builds its own cross toolchain
+# (osxcross cctools/ld64 + GCC 14 for Darwin, OS X 10.5 SDK) and every dependency
+# (libstdc++, zlib, OpenSSL, curl, FFmpeg, TDLib) from checksum-pinned sources.
+# The first run takes about two hours; later runs restore the toolchain and the
+# dependencies from the cache and only compile the application.
+#
+# Optional secrets: TELEGRAM_API_ID, TELEGRAM_API_HASH (real Telegram
+# credentials; without them a dummy header is used and login will not work).
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-x86_64-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI_ROOT: ${{ github.workspace }}/.ci
+  TELEGRAM_PPC_CI_ROOT: ${{ github.workspace }}/.ci
+  TELEGRAM_PPC_VERSION: "0.2.1"
+  TELEGRAM_PPC_FFMPEG_LINKAGE: static
+
+jobs:
+  build-x86_64:
+    name: Build x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf automake bison build-essential ca-certificates clang cmake curl \
+            flex git gperf libbz2-dev libgmp-dev liblzma-dev libmpc-dev libmpfr-dev \
+            libssl-dev libtool libxml2-dev make patch pkg-config python3 \
+            texinfo uuid-dev xz-utils zlib1g-dev
+          python3 --version
+          cmake --version
+          clang --version
+
+      - name: Restore toolchain cache
+        id: toolchain-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ci/toolchain
+          key: x86_64-toolchain-v1-${{ hashFiles('scripts/ci/bootstrap-x86_64-toolchain.sh') }}
+
+      - name: Build x86_64 cross toolchain
+        run: |
+          mkdir -p "$CI_ROOT"
+          TELEGRAM_PPC_JOBS="$(nproc)" bash scripts/ci/bootstrap-x86_64-toolchain.sh "$CI_ROOT/toolchain"
+
+      - name: Save toolchain cache
+        if: always() && steps.toolchain-cache.outputs.cache-hit != 'true' && hashFiles('.ci/toolchain/complete') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .ci/toolchain
+          key: x86_64-toolchain-v1-${{ hashFiles('scripts/ci/bootstrap-x86_64-toolchain.sh') }}
+
+      - name: Restore dependency cache
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ci/tiger-x86_64
+          key: x86_64-deps-v1-${{ hashFiles('scripts/ci/bootstrap-x86_64-toolchain.sh', 'scripts/ci/bootstrap-tiger.sh', 'scripts/ci/fetch-tiger-sources.py', 'scripts/ci/tdlib-version.sh', 'scripts/ci/patches/*.diff', 'scripts/build-ffmpeg-static.sh') }}
+
+      - name: Build x86_64 dependencies and TDLib
+        env:
+          TELEGRAM_PPC_TOOLCHAIN_ENV: ${{ github.workspace }}/.ci/toolchain/toolchain-env.sh
+        run: |
+          TELEGRAM_PPC_JOBS="$(nproc)" bash scripts/ci/bootstrap-tiger.sh x86_64 "$CI_ROOT/tiger-x86_64"
+          # Only the finished libraries are needed later; keep the cache small.
+          rm -rf "$CI_ROOT/tiger-x86_64/build" "$CI_ROOT/tiger-x86_64/src" "$CI_ROOT/tiger-x86_64/downloads"
+
+      - name: Save dependency cache
+        if: always() && steps.deps-cache.outputs.cache-hit != 'true' && hashFiles('.ci/tiger-x86_64/complete') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .ci/tiger-x86_64
+          key: x86_64-deps-v1-${{ hashFiles('scripts/ci/bootstrap-x86_64-toolchain.sh', 'scripts/ci/bootstrap-tiger.sh', 'scripts/ci/fetch-tiger-sources.py', 'scripts/ci/tdlib-version.sh', 'scripts/ci/patches/*.diff', 'scripts/build-ffmpeg-static.sh') }}
+
+      - name: Fetch common headers
+        run: bash scripts/ci/bootstrap-common-deps.sh
+
+      - name: Write Telegram credentials
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if [ -n "$TELEGRAM_API_ID" ] && [ -n "$TELEGRAM_API_HASH" ]; then
+            {
+              printf '%s\n' '#pragma once'
+              printf '\n'
+              printf '#define TELEGRAM_API_ID %s\n' "$TELEGRAM_API_ID"
+              printf '#define TELEGRAM_API_HASH @"%s"\n' "$TELEGRAM_API_HASH"
+            } > TelegramCredentials.h
+          else
+            echo "::warning::TELEGRAM_API_ID/TELEGRAM_API_HASH secrets are not set; building with dummy credentials (login will not work)"
+            cp TelegramCredentials.example.h TelegramCredentials.h
+          fi
+
+      - name: Build Sailplane x86_64
+        env:
+          TELEGRAM_PPC_BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          . "$CI_ROOT/toolchain/toolchain-env.sh"
+          # shellcheck source=/dev/null
+          . "$CI_ROOT/tiger-x86_64/environment.sh"
+          export TELEGRAM_PPC_BUILD_ROOT="$GITHUB_WORKSPACE/build"
+          export TELEGRAM_PPC_DIST_DIR="$GITHUB_WORKSPACE/dist"
+          export TELEGRAM_PPC_INSTALL_NAME_TOOL="$DARWIN_INSTALL_NAME_TOOL"
+          export TELEGRAM_PPC_OTOOL="$DARWIN_OTOOL"
+          export TELEGRAM_PPC_LIPO="$DARWIN_LIPO"
+          export TELEGRAM_PPC_CA_BUNDLE="$DARWIN_CA_BUNDLE"
+          export TELEGRAM_PPC_X86_64_CC="$DARWIN_X86_64_CC"
+          export TELEGRAM_PPC_X86_64_CXX="$DARWIN_X86_64_CXX"
+          TELEGRAM_PPC_JOBS="$(nproc)"
+          export TELEGRAM_PPC_JOBS
+          export TELEGRAM_PPC_SDK_ROOT="$DARWIN_LEGACY_SDK_ROOT"
+          bash scripts/ci/write-build-config.sh local-build-config.ci.sh
+          bash scripts/build-universal.sh --config local-build-config.ci.sh --clean --arch x86_64 --skip-assemble
+
+      - name: Verify x86_64 app
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          . "$CI_ROOT/toolchain/toolchain-env.sh"
+          app="build/build-x86_64/Sailplane.app"
+          binary="$app/Contents/MacOS/Sailplane"
+          frameworks="$app/Contents/Frameworks"
+          test -x "$binary"
+          test -f "$app/Contents/Info.plist"
+          test -f "$frameworks/libtdjson.dylib"
+          "$DARWIN_LIPO" "$binary" -verify_arch x86_64
+          "$DARWIN_LIPO" "$frameworks/libtdjson.dylib" -verify_arch x86_64
+          bash scripts/ci/verify-tdlib-version.sh "$frameworks/libtdjson.dylib"
+          echo "--- libraries used by the app ---"
+          "$DARWIN_OTOOL" -L "$binary"
+          "$DARWIN_OTOOL" -L "$frameworks/libtdjson.dylib"
+          # Mavericks only has Apple's old libstdc++, so the C++ runtime must be static.
+          if "$DARWIN_OTOOL" -L "$frameworks/libtdjson.dylib" | grep -E 'libstdc\+\+|libgcc_s'; then
+            echo "libtdjson.dylib must not depend on a dynamic GCC runtime" >&2
+            exit 1
+          fi
+          bad_loads="$(
+            {
+              printf '%s\n' "$binary"
+              find "$frameworks" -maxdepth 1 -type f -name '*.dylib'
+            } | while read -r target; do
+              "$DARWIN_OTOOL" -L "$target" 2>/dev/null | awk '/^[[:space:]]/ {print $1}' | grep -E '/opt/local|/home/|/mnt/|/tmp/' || true
+            done | sort -u
+          )"
+          if [ -n "$bad_loads" ]; then
+            echo "app contains non-relocatable load commands:" >&2
+            echo "$bad_loads" >&2
+            exit 1
+          fi
+
+      - name: Pack app
+        run: tar -czf Sailplane-x86_64.tgz -C build/build-x86_64 Sailplane.app
+
+      - name: Upload app
+        uses: actions/upload-artifact@v7
+        with:
+          name: Sailplane-x86_64
+          path: Sailplane-x86_64.tgz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Clean up
+        if: always()
+        run: rm -f TelegramCredentials.h local-build-config.ci.sh
