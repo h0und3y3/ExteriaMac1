@@ -1,0 +1,453 @@
+name: Release
+
+# Manual only: this workflow needs the private ghcr.io toolchain image, which forks cannot
+# pull. Use build.yml (self-contained x86_64 build) for automatic builds.
+on:
+  workflow_dispatch:
+    inputs:
+      upload_release:
+        description: Upload artifact to the GitHub Release for this ref
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      release_tag:
+        description: Existing or new release tag to upload to when upload_release is true
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  TELEGRAM_PPC_JOBS: "2"
+  TELEGRAM_PPC_FFMPEG_LINKAGE: static
+  TELEGRAM_PPC_TOOLCHAIN_IMAGE: ghcr.io/doctashay/darwin-legacy-cross:static-curl-20260622
+
+jobs:
+  tdlib-arm64:
+    name: TDLib arm64
+    runs-on: macos-26
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Cache TDLib arm64
+        id: tdlib-cache
+        uses: actions/cache@v4
+        with:
+          path: tdlib-arm64
+          key: tdlib-arm64-${{ hashFiles('scripts/ci/tdlib-version.sh', 'scripts/ci/build-tdlib-macos-arm64.sh') }}
+
+      - name: Install build tools
+        if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        run: brew install gperf
+
+      - name: Build TDLib arm64
+        if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        run: bash scripts/ci/build-tdlib-macos-arm64.sh "$GITHUB_WORKSPACE/tdlib-arm64"
+
+      - name: Verify TDLib arm64
+        run: bash scripts/ci/verify-tdlib-version.sh tdlib-arm64/libtdjson.dylib
+
+      - name: Upload TDLib arm64
+        uses: actions/upload-artifact@v7
+        with:
+          name: tdlib-arm64
+          path: tdlib-arm64/libtdjson.dylib
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: Build ${{ matrix.arch }}
+    runs-on: ubuntu-24.04
+    needs: tdlib-arm64
+    # A failed arm64 TDLib build must not hide the results of the other slices.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - ppc
+          - i386
+          - x86_64
+          - arm64
+    env:
+      TOOLCHAIN_IMAGE: ghcr.io/doctashay/darwin-legacy-cross:static-curl-20260622
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Cache legacy dependencies
+        if: matrix.arch == 'ppc' || matrix.arch == 'i386' || matrix.arch == 'x86_64'
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/tiger-${{ matrix.arch }}/deps
+            build/tiger-${{ matrix.arch }}/src/MacOSX10.4u.sdk
+            build/tiger-${{ matrix.arch }}/build-id
+            build/tiger-${{ matrix.arch }}/complete
+          key: tiger-static-curl-20260622-${{ matrix.arch }}-${{ hashFiles('scripts/ci/bootstrap-tiger.sh', 'scripts/ci/fetch-tiger-sources.py', 'scripts/ci/tdlib-version.sh', 'scripts/ci/patches/*.diff', 'scripts/build-ffmpeg-static.sh') }}
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_PAT || github.token }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Pull toolchain image
+        run: docker pull "$TOOLCHAIN_IMAGE"
+
+      - name: Download arm64 TDLib
+        if: matrix.arch == 'arm64'
+        uses: actions/download-artifact@v8
+        with:
+          name: tdlib-arm64
+          path: tdlib-arm64
+
+      - name: Write Telegram credentials
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if [ -z "$TELEGRAM_API_ID" ] || [ -z "$TELEGRAM_API_HASH" ]; then
+            echo "TELEGRAM_API_ID and TELEGRAM_API_HASH secrets are required" >&2
+            exit 1
+          fi
+          {
+            printf '%s\n' '#pragma once'
+            printf '\n'
+            printf '#define TELEGRAM_API_ID %s\n' "$TELEGRAM_API_ID"
+            printf '#define TELEGRAM_API_HASH @"%s"\n' "$TELEGRAM_API_HASH"
+          } > TelegramCredentials.h
+
+      - name: Set app version
+        env:
+          RELEASE_TAG_INPUT: ${{ github.event.inputs.release_tag }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF" != refs/tags/v* && "$RELEASE_TAG_INPUT" == v* ]]; then
+            version="${RELEASE_TAG_INPUT#v}"
+          elif [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            version="0.2.1"
+          fi
+          {
+            echo "TELEGRAM_PPC_VERSION=$version"
+            echo "TELEGRAM_PPC_BUILD_NUMBER=${{ github.run_number }}"
+          } >> "$GITHUB_ENV"
+
+      - name: Build ${{ matrix.arch }} app
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -e TELEGRAM_PPC_JOBS \
+            -e TELEGRAM_PPC_FFMPEG_LINKAGE \
+            -e TELEGRAM_PPC_VERSION \
+            -e TELEGRAM_PPC_BUILD_NUMBER \
+            "$TOOLCHAIN_IMAGE" \
+            bash -lc '
+              set -euo pipefail
+              cd /work
+              . /opt/darwin-legacy-cross/bin/darwin-legacy-cross-env
+              export TELEGRAM_PPC_BUILD_ROOT=/work/build
+              export TELEGRAM_PPC_DIST_DIR=/work/dist
+              . scripts/ci/use-darwin-legacy-cross-env.sh
+              if [ "${{ matrix.arch }}" = ppc ] || [ "${{ matrix.arch }}" = i386 ] || [ "${{ matrix.arch }}" = x86_64 ]; then
+                tiger_root="/work/build/tiger-${{ matrix.arch }}"
+                if [ ! -f "$tiger_root/complete" ]; then
+                  apt-get update
+                  apt-get install -y --no-install-recommends patch gperf
+                fi
+                bash scripts/ci/bootstrap-tiger.sh "${{ matrix.arch }}" "$tiger_root"
+                . "$tiger_root/environment.sh"
+              fi
+              if [ "${{ matrix.arch }}" = arm64 ]; then
+                test -f /work/tdlib-arm64/libtdjson.dylib
+                export TELEGRAM_PPC_ARM64_TDLIB_LIBRARY=/work/tdlib-arm64/libtdjson.dylib
+              fi
+              scripts/ci/write-build-config.sh local-build-config.ci.sh
+              scripts/build-universal.sh --config local-build-config.ci.sh --clean --arch "${{ matrix.arch }}" --skip-assemble
+            '
+          sudo chown -R "$USER:$USER" build local-build-config.ci.sh
+
+      - name: Remove transient secrets
+        if: always()
+        run: rm -f TelegramCredentials.h local-build-config.ci.sh
+
+      - name: Verify ${{ matrix.arch }} TDLib version
+        run: bash scripts/ci/verify-tdlib-version.sh "build/build-${{ matrix.arch }}/Sailplane.app/Contents/Frameworks/libtdjson.dylib"
+
+      - name: Pack thin app
+        run: tar -czf "thin-${{ matrix.arch }}.tgz" -C "build/build-${{ matrix.arch }}" Sailplane.app
+
+      - name: Upload thin app
+        uses: actions/upload-artifact@v7
+        with:
+          name: thin-app-${{ matrix.arch }}
+          path: thin-${{ matrix.arch }}.tgz
+          retention-days: 14
+
+  assemble:
+    name: Assemble universal app
+    runs-on: ubuntu-24.04
+    needs: build
+    env:
+      TOOLCHAIN_IMAGE: ghcr.io/doctashay/darwin-legacy-cross:static-curl-20260622
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_PAT || github.token }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Pull toolchain image
+        run: docker pull "$TOOLCHAIN_IMAGE"
+
+      - name: Verify toolchain image
+        run: |
+          docker run --rm "$TOOLCHAIN_IMAGE" bash -lc '
+            set -euo pipefail
+            . /opt/darwin-legacy-cross/bin/darwin-legacy-cross-env
+            test -n "$DARWIN_CA_BUNDLE"
+            for arch in PPC I386 X86_64 ARM64; do
+              eval "test -n \"\${DARWIN_${arch}_CURL_ROOT}\""
+              eval "test -n \"\${DARWIN_${arch}_OPENSSL_ROOT}\""
+              eval "test -n \"\${DARWIN_${arch}_ZLIB_ROOT}\""
+              eval "test -n \"\${DARWIN_${arch}_TDLIB_LIBRARY}\""
+              eval "test -n \"\${DARWIN_${arch}_FFMPEG_ROOT}\""
+            done
+            test-all-targets
+          '
+
+      - name: Set app version
+        env:
+          RELEASE_TAG_INPUT: ${{ github.event.inputs.release_tag }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF" != refs/tags/v* && "$RELEASE_TAG_INPUT" == v* ]]; then
+            version="${RELEASE_TAG_INPUT#v}"
+          elif [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            version="0.2.1"
+          fi
+          {
+            echo "TELEGRAM_PPC_VERSION=$version"
+            echo "TELEGRAM_PPC_BUILD_NUMBER=${{ github.run_number }}"
+          } >> "$GITHUB_ENV"
+
+      - name: Download thin apps
+        uses: actions/download-artifact@v8
+        with:
+          pattern: thin-app-*
+          merge-multiple: true
+          path: thin-apps
+
+      - name: Unpack thin apps
+        run: |
+          for arch in ppc i386 x86_64 arm64; do
+            mkdir -p "build/build-$arch"
+            tar -xzf "thin-apps/thin-$arch.tgz" -C "build/build-$arch"
+          done
+
+      - name: Assemble and verify universal app
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -e TELEGRAM_PPC_JOBS \
+            -e TELEGRAM_PPC_FFMPEG_LINKAGE \
+            -e TELEGRAM_PPC_VERSION \
+            -e TELEGRAM_PPC_BUILD_NUMBER \
+            "$TOOLCHAIN_IMAGE" \
+            bash -lc '
+              set -euo pipefail
+              cd /work
+              . /opt/darwin-legacy-cross/bin/darwin-legacy-cross-env
+              export TELEGRAM_PPC_BUILD_ROOT=/work/build
+              export TELEGRAM_PPC_DIST_DIR=/work/dist
+              . scripts/ci/use-darwin-legacy-cross-env.sh
+              scripts/ci/write-build-config.sh local-build-config.ci.sh
+              scripts/build-universal.sh --config local-build-config.ci.sh --skip-build
+              scripts/ci/verify-release-app.sh dist/Sailplane.app
+              "$TELEGRAM_PPC_LIPO" -info dist/Sailplane.app/Contents/MacOS/Sailplane
+              "$TELEGRAM_PPC_LIPO" -info dist/Sailplane.app/Contents/Frameworks/libtdjson.dylib
+            '
+          sudo chown -R "$USER:$USER" build dist local-build-config.ci.sh
+
+      - name: Verify app version
+        run: |
+          python3 - <<'PY'
+          import os
+          import plistlib
+          from pathlib import Path
+
+          plist_path = Path("dist/Sailplane.app/Contents/Info.plist")
+          with plist_path.open("rb") as fh:
+              plist = plistlib.load(fh)
+
+          expected_version = os.environ["TELEGRAM_PPC_VERSION"]
+          expected_build = os.environ["TELEGRAM_PPC_BUILD_NUMBER"]
+          actual_version = plist.get("CFBundleShortVersionString")
+          actual_build = plist.get("CFBundleVersion")
+
+          if actual_version != expected_version:
+              raise SystemExit(f"CFBundleShortVersionString is {actual_version!r}, expected {expected_version!r}")
+          if actual_build != expected_build:
+              raise SystemExit(f"CFBundleVersion is {actual_build!r}, expected {expected_build!r}")
+
+          print(f"verified app version {actual_version} ({actual_build})")
+          PY
+
+      - name: Remove transient config
+        if: always()
+        run: rm -f local-build-config.ci.sh
+
+      - name: Package release staging
+        run: |
+          mkdir -p release-staging
+          tar -czf "release-staging/Sailplane-${TELEGRAM_PPC_VERSION}-universal-app.tgz" -C dist Sailplane.app
+          dmg_name="Sailplane-${TELEGRAM_PPC_VERSION}-universal.dmg"
+          printf '%s\n' "$dmg_name" > release-staging/Sailplane-universal.artifact-name
+
+          for arch in ppc i386 x86_64 arm64; do
+            tar -czf "release-staging/Sailplane-${TELEGRAM_PPC_VERSION}-${arch}-app.tgz" -C "build/build-$arch" Sailplane.app
+            printf 'Sailplane-%s-%s.dmg\n' "$TELEGRAM_PPC_VERSION" "$arch" > "release-staging/Sailplane-${arch}.artifact-name"
+          done
+
+      - name: Upload release staging
+        uses: actions/upload-artifact@v7
+        with:
+          name: Sailplane-release-staging
+          path: |
+            release-staging/Sailplane-*-universal-app.tgz
+            release-staging/Sailplane-*-ppc-app.tgz
+            release-staging/Sailplane-*-i386-app.tgz
+            release-staging/Sailplane-*-x86_64-app.tgz
+            release-staging/Sailplane-*-arm64-app.tgz
+            release-staging/Sailplane-universal.artifact-name
+            release-staging/Sailplane-ppc.artifact-name
+            release-staging/Sailplane-i386.artifact-name
+            release-staging/Sailplane-x86_64.artifact-name
+            release-staging/Sailplane-arm64.artifact-name
+
+  package:
+    name: Package DMG
+    runs-on: macos-latest
+    needs: assemble
+
+    steps:
+      - name: Download release staging
+        uses: actions/download-artifact@v8
+        with:
+          name: Sailplane-release-staging
+          path: dist
+
+      - name: Create DMGs
+        run: |
+          set -euo pipefail
+
+          create_dmg() {
+            local flavor="$1"
+            local app_archive="$2"
+            local dmg_name
+
+            dmg_name="$(cat "dist/Sailplane-${flavor}.artifact-name")"
+            test -n "$app_archive"
+
+            rm -rf dmg-work dmg-root dmg-mount
+            mkdir -p dmg-work dmg-root
+            tar -xzf "$app_archive" -C dmg-work
+            cp -a dmg-work/Sailplane.app dmg-root/
+
+            hdiutil create \
+              -volname Sailplane \
+              -srcfolder dmg-root \
+              -fs HFS+ \
+              -layout SPUD \
+              -ov \
+              -format UDZO \
+              "dist/$dmg_name"
+            shasum -a 256 "dist/$dmg_name" > "dist/$dmg_name.sha256"
+
+            mkdir -p dmg-mount
+            hdiutil attach -nobrowse -mountpoint dmg-mount "dist/$dmg_name"
+            test -d dmg-mount/Sailplane.app
+            hdiutil detach dmg-mount
+          }
+
+          create_dmg universal "$(find dist -maxdepth 1 -name 'Sailplane-*-universal-app.tgz' -print -quit)"
+          for arch in ppc i386 x86_64 arm64; do
+            create_dmg "$arch" "$(find dist -maxdepth 1 -name "Sailplane-*-${arch}-app.tgz" -print -quit)"
+          done
+
+          rm -f dist/Sailplane-*-app.tgz
+          rm -rf dmg-work dmg-root dmg-mount
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Sailplane-universal
+          path: |
+            dist/Sailplane-*-universal.dmg
+            dist/Sailplane-*-universal.dmg.sha256
+            dist/Sailplane-*-ppc.dmg
+            dist/Sailplane-*-ppc.dmg.sha256
+            dist/Sailplane-*-i386.dmg
+            dist/Sailplane-*-i386.dmg.sha256
+            dist/Sailplane-*-x86_64.dmg
+            dist/Sailplane-*-x86_64.dmg.sha256
+            dist/Sailplane-*-arm64.dmg
+            dist/Sailplane-*-arm64.dmg.sha256
+            dist/Sailplane-*.artifact-name
+
+  publish:
+    name: Publish release
+    runs-on: ubuntu-24.04
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.upload_release == 'true')
+    permissions:
+      contents: write
+      packages: read
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: Sailplane-universal
+          path: dist
+
+      - name: Upload GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG_INPUT: ${{ github.event.inputs.release_tag }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [ -n "$RELEASE_TAG_INPUT" ]; then
+            tag="$RELEASE_TAG_INPUT"
+          fi
+          if [ "$tag" = "${GITHUB_REF_NAME}" ] && ! [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "release_tag is required when uploading a release from a non-tag ref" >&2
+            exit 1
+          fi
+          asset_name="$(cat dist/Sailplane-universal.artifact-name)"
+          test -f "dist/$asset_name"
+          test -f "dist/$asset_name.sha256"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes ""
+          gh release upload "$tag" \
+            "dist/$asset_name" \
+            "dist/$asset_name.sha256" \
+            dist/Sailplane-*-ppc.dmg \
+            dist/Sailplane-*-ppc.dmg.sha256 \
+            dist/Sailplane-*-i386.dmg \
+            dist/Sailplane-*-i386.dmg.sha256 \
+            dist/Sailplane-*-x86_64.dmg \
+            dist/Sailplane-*-x86_64.dmg.sha256 \
+            dist/Sailplane-*-arm64.dmg \
+            dist/Sailplane-*-arm64.dmg.sha256 \
+            --clobber
