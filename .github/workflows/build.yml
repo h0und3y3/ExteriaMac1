@@ -39,7 +39,7 @@ jobs:
     timeout-minutes: 350
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Free disk space
         run: |
@@ -60,7 +60,7 @@ jobs:
 
       - name: Restore toolchain cache
         id: toolchain-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .ci/toolchain
           key: x86_64-toolchain-v1-${{ hashFiles('scripts/ci/bootstrap-x86_64-toolchain.sh') }}
@@ -72,14 +72,14 @@ jobs:
 
       - name: Save toolchain cache
         if: always() && steps.toolchain-cache.outputs.cache-hit != 'true' && hashFiles('.ci/toolchain/complete') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .ci/toolchain
           key: x86_64-toolchain-v1-${{ hashFiles('scripts/ci/bootstrap-x86_64-toolchain.sh') }}
 
       - name: Restore dependency cache
         id: deps-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .ci/tiger-x86_64
           key: x86_64-deps-v1-${{ hashFiles('scripts/ci/bootstrap-x86_64-toolchain.sh', 'scripts/ci/bootstrap-tiger.sh', 'scripts/ci/fetch-tiger-sources.py', 'scripts/ci/tdlib-version.sh', 'scripts/ci/patches/*.diff', 'scripts/build-ffmpeg-static.sh') }}
@@ -94,7 +94,7 @@ jobs:
 
       - name: Save dependency cache
         if: always() && steps.deps-cache.outputs.cache-hit != 'true' && hashFiles('.ci/tiger-x86_64/complete') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .ci/tiger-x86_64
           key: x86_64-deps-v1-${{ hashFiles('scripts/ci/bootstrap-x86_64-toolchain.sh', 'scripts/ci/bootstrap-tiger.sh', 'scripts/ci/fetch-tiger-sources.py', 'scripts/ci/tdlib-version.sh', 'scripts/ci/patches/*.diff', 'scripts/build-ffmpeg-static.sh') }}
